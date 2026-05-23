@@ -1,8 +1,12 @@
-// app.js — 할 일 관리 앱(데스크탑 버전): 데이터 / 렌더링 / 이벤트 / 초기화
+// app.js — 할 일 관리 앱(웹 버전): Supabase 연동
+
+// ---------- Supabase 설정 ----------
+
+const SUPABASE_URL = "https://gvjoargwxguelmxsxznt.supabase.co";
+const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imd2am9hcmd3eGd1ZWxteHN4em50Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzk1MTQxMjksImV4cCI6MjA5NTA5MDEyOX0.hqEnbqrL2qT76kV9PZYjisxYdqp3B7LB8RycAm44qE4";
+const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
 // ---------- 상수 & 상태 ----------
-
-const STORAGE_KEY = "todos";
 
 const CATEGORY_LABELS = {
     work: "업무",
@@ -17,7 +21,6 @@ const FILTER_TITLES = {
     study: "공부",
 };
 
-// 자동 분류용 키워드 — 텍스트에 포함된 키워드 수가 가장 많은 카테고리로 분류한다.
 const CATEGORY_KEYWORDS = {
     work: [
         "회의", "미팅", "보고서", "보고", "이메일", "메일", "발표", "프로젝트",
@@ -79,61 +82,67 @@ function resolveCategory(selectValue, text) {
     return selectValue === "auto" ? classifyByKeywords(text) : selectValue;
 }
 
-// ---------- 데이터 계층 ----------
+// ---------- 데이터 계층 (Supabase) ----------
 
-function loadTodos() {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return [];
-    return JSON.parse(raw);
+async function loadTodos() {
+    const { data, error } = await db
+        .from("todo")
+        .select("*")
+        .order("created_at", { ascending: true });
+    if (error) {
+        console.error("loadTodos 오류:", error);
+        return [];
+    }
+    return data;
 }
 
-function saveTodos(todos) {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(todos));
-}
-
-function addTodo(text, category) {
-    const todos = loadTodos();
+async function addTodo(text, category) {
     const todo = {
         id: Date.now().toString(),
         text,
         category,
         completed: false,
-        createdAt: new Date().toISOString(),
+        created_at: new Date().toISOString(),
     };
-    todos.push(todo);
-    saveTodos(todos);
-    return todo;
+    const { data, error } = await db.from("todo").insert([todo]).select().single();
+    if (error) {
+        console.error("addTodo 오류:", error);
+        return null;
+    }
+    return data;
 }
 
-function updateTodo(id, newText, newCategory) {
-    const todos = loadTodos();
-    const todo = todos.find((t) => t.id === id);
-    if (!todo) return null;
-    todo.text = newText;
-    todo.category = newCategory;
-    saveTodos(todos);
-    return todo;
+async function updateTodo(id, newText, newCategory) {
+    const { data, error } = await db
+        .from("todo")
+        .update({ text: newText, category: newCategory })
+        .eq("id", id)
+        .select()
+        .single();
+    if (error) {
+        console.error("updateTodo 오류:", error);
+        return null;
+    }
+    return data;
 }
 
-function deleteTodo(id) {
-    const todos = loadTodos();
-    const next = todos.filter((t) => t.id !== id);
-    saveTodos(next);
+async function deleteTodo(id) {
+    const { error } = await db.from("todo").delete().eq("id", id);
+    if (error) console.error("deleteTodo 오류:", error);
 }
 
-function toggleTodo(id) {
-    const todos = loadTodos();
-    const todo = todos.find((t) => t.id === id);
-    if (!todo) return null;
-    todo.completed = !todo.completed;
-    saveTodos(todos);
-    return todo;
+async function toggleTodo(id, newCompleted) {
+    const { error } = await db
+        .from("todo")
+        .update({ completed: newCompleted })
+        .eq("id", id);
+    if (error) console.error("toggleTodo 오류:", error);
 }
 
 // ---------- 렌더링 ----------
 
-function renderTodos() {
-    const all = loadTodos();
+async function renderTodos() {
+    const all = await loadTodos();
     const visible = currentFilter === "all"
         ? all
         : all.filter((t) => t.category === currentFilter);
@@ -153,8 +162,8 @@ function renderTodos() {
         }
     }
 
-    updateProgress();
-    updateCounts();
+    updateProgress(all);
+    updateCounts(all);
     updateListHeader(visible.length);
 }
 
@@ -166,8 +175,8 @@ function buildTodoItem(todo) {
     const checkbox = document.createElement("input");
     checkbox.type = "checkbox";
     checkbox.checked = todo.completed;
-    checkbox.addEventListener("change", () => {
-        toggleTodo(todo.id);
+    checkbox.addEventListener("change", async () => {
+        await toggleTodo(todo.id, !todo.completed);
         renderTodos();
     });
 
@@ -190,8 +199,8 @@ function buildTodoItem(todo) {
     deleteBtn.type = "button";
     deleteBtn.className = "delete-button";
     deleteBtn.textContent = "삭제";
-    deleteBtn.addEventListener("click", () => {
-        deleteTodo(todo.id);
+    deleteBtn.addEventListener("click", async () => {
+        await deleteTodo(todo.id);
         renderTodos();
     });
 
@@ -199,8 +208,7 @@ function buildTodoItem(todo) {
     return li;
 }
 
-function updateProgress() {
-    const all = loadTodos();
+function updateProgress(all) {
     const total = all.length;
     const done = all.filter((t) => t.completed).length;
     const remaining = total - done;
@@ -212,8 +220,7 @@ function updateProgress() {
     statRemainingEl.textContent = remaining;
 }
 
-function updateCounts() {
-    const all = loadTodos();
+function updateCounts(all) {
     const counts = { all: all.length, work: 0, personal: 0, study: 0 };
     for (const t of all) {
         if (counts[t.category] !== undefined) counts[t.category]++;
@@ -228,24 +235,24 @@ function updateListHeader(visibleCount) {
     listMetaEl.textContent = `${visibleCount}개`;
 }
 
-function setFilter(filter) {
+async function setFilter(filter) {
     currentFilter = filter;
     for (const btn of filterButtonEls) {
         btn.classList.toggle("active", btn.dataset.filter === filter);
     }
-    renderTodos();
+    await renderTodos();
 }
 
 // ---------- 이벤트 핸들러 ----------
 
-function handleAdd() {
+async function handleAdd() {
     const text = todoInputEl.value.trim();
     if (!text) return;
     const category = resolveCategory(categorySelectEl.value, text);
-    addTodo(text, category);
+    await addTodo(text, category);
     todoInputEl.value = "";
     updateAutoHint();
-    renderTodos();
+    await renderTodos();
 }
 
 function updateAutoHint() {
@@ -295,12 +302,12 @@ function startEdit(li, todo) {
     cancelBtn.type = "button";
     cancelBtn.textContent = "취소";
 
-    const commit = () => {
+    const commit = async () => {
         const newText = input.value.trim();
         if (!newText) return;
         const newCategory = resolveCategory(select.value, newText);
-        updateTodo(todo.id, newText, newCategory);
-        renderTodos();
+        await updateTodo(todo.id, newText, newCategory);
+        await renderTodos();
     };
 
     const cancel = () => renderTodos();
